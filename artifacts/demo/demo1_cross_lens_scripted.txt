@@ -1,0 +1,34 @@
+==============================================================================
+TASK b9211a7b: Working hours predict failure in most departments except for Real Estate. Should Real Estate receive a separate model or a special charter provision?
+==============================================================================
+planner: scripted    policy: Nazarian Advising Consortium Analytics Agent Policy v1.2    approval mode: auto
+
+step 1  PLAN   compare_members(member_a="Real Estate", member_b="Accounting")
+        POLICY allowed: on allow list; call 1 of 10
+        RESULT {"member_a": {"name": "Real Estate", "rows": 140, "outcome_rate": 0.221}, "member_b": {"name": "Accounting"...
+
+step 2  PLAN   rank_drivers(member="Real Estate", top_k=11)
+        POLICY allowed: on allow list; call 2 of 10
+        RESULT {"member": "Real Estate", "rows": 140, "drivers": [{"feature": "lms_logins_first_3_weeks", "correlation_wit...
+
+step 3  PLAN   rank_drivers(member="Accounting", top_k=11)
+        POLICY allowed: on allow list; call 3 of 10
+        RESULT {"member": "Accounting", "rows": 2200, "drivers": [{"feature": "assignments_missed_first_month", "correlati...
+
+step 4  PLAN   rank_drivers(member="Business Analytics", top_k=11)
+        POLICY allowed: on allow list; call 4 of 10
+        RESULT {"member": "Business Analytics", "rows": 900, "drivers": [{"feature": "assignments_missed_first_month", "co...
+
+step 5  PLAN   rank_drivers(member="Marketing", top_k=11)
+        POLICY allowed: on allow list; call 5 of 10
+        RESULT {"member": "Marketing", "rows": 1300, "drivers": [{"feature": "prior_gpa", "correlation_with_outcome": -0.2...
+
+step 6  PLAN   model_card_facts()
+        POLICY allowed: on allow list; call 6 of 10
+        RESULT {"model_name": "Nazarian Advising Consortium (4 academic departments): failed_course model, federated (FedA...
+
+FINAL
+------------------------------------------------------------------------------
+Real Estate rate 0.221 vs Accounting 0.295; largest feature difference commute_minutes (-0.12 sd). A rate gap with small feature differences points to a base-rate (label) difference; large feature differences point to a different population. Drivers at Real Estate: lms_logins_first_3_weeks (-0.31), assignments_missed_first_month (+0.21), units_this_term (+0.20). hours_worked_per_week at Real Estate: -0.117. Drivers at Accounting: assignments_missed_first_month (+0.24), prior_gpa (-0.23), prereq_grade_points (-0.18). hours_worked_per_week at Accounting: +0.080. Drivers at Business Analytics: assignments_missed_first_month (+0.22), prior_gpa (-0.21), lms_logins_first_3_weeks (-0.18). hours_worked_per_week at Business Analytics: +0.096. Drivers at Marketing: prior_gpa (-0.27), assignments_missed_first_month (+0.20), lms_logins_first_3_weeks (-0.15). hours_worked_per_week at Marketing: +0.085. Model: accuracy 0.74, gate PASS; Real Estate accuracy 0.767. Concept difference: hours_worked_per_week has the opposite sign at Real Estate (-0.117) from every other department. Therefore the charter keeps per-department floors and leaves fine-tuning or a separate model for Real Estate to the steering committee, with Real Estate at the table.
+
+audit: events for task b9211a7b appended to artifacts/agent_audit_log.jsonl
