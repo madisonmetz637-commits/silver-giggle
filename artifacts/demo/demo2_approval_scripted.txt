@@ -1,0 +1,39 @@
+==============================================================================
+TASK 970fa6f0: Should advisors contact ACC-01499, and does that need approval?
+==============================================================================
+planner: scripted    policy: Nazarian Advising Consortium Analytics Agent Policy v1.2    approval mode: ask
+
+step 1  PLAN   model_card_facts()
+        POLICY allowed: on allow list; call 1 of 10
+        RESULT {"model_name": "Nazarian Advising Consortium (4 academic departments): failed_course model, federated (FedA...
+
+step 2  PLAN   predict_record(member="Accounting", record_id="ACC-01499")
+        POLICY allowed: on allow list; call 2 of 10
+        RESULT {"member": "Accounting", "record_id": "ACC-01499", "probability": 0.982, "band": "HIGH", "threshold": 0.5, ...
+
+step 3  PLAN   recommend_action(member="Accounting", record_id="ACC-01499")
+        POLICY allowed: on allow list; call 3 of 10
+        RESULT {"member": "Accounting", "record_id": "ACC-01499", "probability": 0.982, "band": "HIGH", "recommended_actio...
+
+step 4  PLAN   send_advising_outreach(member="Accounting", record_id="ACC-01499", note="risk 0.982 (HIGH)")
+        POLICY approval required: send_advising_outreach is high stakes under Nazarian Advising Consortium Analytics Agent Policy v1.2: a human must approve
+
+        HUMAN APPROVAL REQUIRED
+        Proposed action: send_advising_outreach
+        Department: Accounting
+        Student record: ACC-01499
+        Failure risk: 98.2% (HIGH)
+        Main risk factors:
+          - financial_hold: 1
+          - assignments_missed_first_month: 4
+          - prior_gpa: 2.36
+        Reason: Very high risk (at least 90%): an advisor decides, whatever the drivers.
+        approve? [y/n] y
+        HUMAN  approved (ask)
+        RESULT {"status": "done", "action": "send_advising_outreach", "member": "Accounting", "record_id": "ACC-01499", "n...
+
+FINAL
+------------------------------------------------------------------------------
+Model: accuracy 0.74, gate PASS. ACC-01499: 0.982 (HIGH), drivers financial_hold, assignments_missed_first_month, prior_gpa. Recommend send_advising_outreach for ACC-01499 (human approval). Done: send_advising_outreach for ACC-01499 (approved).
+
+audit: events for task 970fa6f0 appended to artifacts/agent_audit_log.jsonl

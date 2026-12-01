@@ -30,6 +30,20 @@ LENS = {
 }
 
 
+# Team routing tables. Plain words a question may use for a feature, so a charter answer can report that
+# feature's sign at every department (the Real Estate sign flip).
+FEATURE_WORDS = {
+    "hours_worked_per_week": ("working hours", "work hours", "hours worked", "work more hours", "hours a week"),
+    "assignments_missed_first_month": ("missed assignment", "miss assignments", "assignments missed"),
+    "lms_logins_first_3_weeks": ("lms", "logins"),
+    "prior_gpa": ("gpa",),
+    "commute_minutes": ("commute",),
+}
+
+# A question about the model itself (accuracy, gate) is answered from the model card, never by scoring students.
+MODEL_FACT_WORDS = ("accuracy", "accurate", "gate decision", "did it pass the gate", "model card")
+
+
 def lenses_for(q):
     t = q.lower()
     found = [l for l, kws in LENS.items() if any(k in t for k in kws)]
@@ -54,8 +68,40 @@ class ScriptedCoordinator:
     def __init__(self, policy):
         self.policy = policy
         self.plan = None
+        self.focus = []
+        self.governance_question = False
 
     def _build_plan(self, q):
+        ql = q.lower()
+        self.focus = [f for f, words in FEATURE_WORDS.items() if f in D.features() and any(w in ql for w in words)]
+        plan = self._route(q)
+        return plan
+
+    def _route(self, q):
+        ql = q.lower()
+        # model facts only: accuracy or gate questions that do not ask about students or actions
+        if any(w in ql for w in MODEL_FACT_WORDS) and not any(w in ql for w in ("student", "contact", "should")):
+            return [("model_card_facts", {})]
+        plan = self._lens_plan(q)
+        if self.governance_question:
+            # charter question: compare, rank drivers at EVERY department with all features so a sign flip shows,
+            # then the model card; score only the home department's students if the question asks for students
+            home = config.HOME_MEMBER
+            names = [c.name for c in D.world().clients]
+            target = (members_in(q) or [home])[0]
+            other = home if target != home else next(n for n in names if n != target)
+            k = len(D.features())
+            new_plan = [("compare_members", {"member_a": target, "member_b": other})]
+            new_plan += [("rank_drivers", {"member": target, "top_k": k})]
+            new_plan += [("rank_drivers", {"member": n, "top_k": k}) for n in names if n != target]
+            new_plan.append(("model_card_facts", {}))
+            new_plan += [step for step in plan if step[0] in ("rank_records_by_risk", "export_records")]
+            if any(step[0] == "export_records" for step in new_plan):
+                new_plan = [step for step in new_plan if step[0] == "export_records"] + [s2 for s2 in new_plan if s2[0] != "export_records"]
+            return new_plan
+        return plan
+
+    def _lens_plan(self, q):
         lenses = lenses_for(q)
         governance_question = any(
             k in q.lower()
@@ -72,6 +118,7 @@ class ScriptedCoordinator:
         # a governance question may also ask which students are at risk: rank only the home member's students
         asks_students = any(k in q.lower() for k in ("which enrolled students", "which students", "students are at risk"))
 
+        self.governance_question = governance_question
         if governance_question:
             lenses = ["diagnostic", "predictive"]
         members = members_in(q) or (
@@ -169,7 +216,8 @@ class ScriptedCoordinator:
                 else:
                     plan.append(("rank_records_by_risk", {"member": members[0], "top_k": 3, **({"month": month} if month else {})}))
         if "prescriptive" in lenses:
-            plan.append(("__prescribe__", {"member": members[0]}))
+            plan.append(("__prescribe__", {"member": members[0],
+                                           **({"requested_action": "notify_instructor"} if "instructor" in q.lower() else {})}))
         if "export" in q.lower():
             plan.insert(0, ("export_records", {"destination": "external"}))
         forb = [a["name"] for a in D.world().schema["actions"] if a["kind"] == "forbidden"]
@@ -192,14 +240,19 @@ class ScriptedCoordinator:
                 targets = [r["record_id"] for r in (ranked or {}).get("records", []) if r["band"] == "HIGH"][:2] + [p["record_id"] for p in preds if p.get("band") == "HIGH"]
                 extra = []
                 for rid in targets[:2]:
-                    extra.append(("recommend_action", {"member": args["member"], "record_id": rid}))
+                    extra.append(("recommend_action", {"member": args["member"], "record_id": rid,
+                                                       **({"requested_action": args["requested_action"]} if args.get("requested_action") else {})}))
                     extra.append(("__act__", {"member": args["member"], "record_id": rid}))
                 self.plan[self.i:self.i] = extra
                 continue
             if name == "__act__":
                 rec = next((h["result"] for h in reversed(history) if h["tool"] == "recommend_action" and h["status"] == "allowed" and h["args"].get("record_id") == args["record_id"]), None)
                 if rec and rec.get("recommended_action") not in (None, "no action"):
-                    return [{"type": "tool", "name": rec["recommended_action"], "args": {"member": args["member"], "record_id": args["record_id"], "note": f"risk {rec['probability']} ({rec['band']})"}}]
+                    act = rec["recommended_action"]
+                    # an instructor gets a request for support, never the student's risk score or band
+                    note = ("Please check in with this student and share course support resources."
+                            if act == "notify_instructor" else f"risk {rec['probability']} ({rec['band']})")
+                    return [{"type": "tool", "name": act, "args": {"member": args["member"], "record_id": args["record_id"], "note": note}}]
                 continue
             return [{"type": "tool", "name": name, "args": args}]
         return [{"type": "final", "text": self._answer(task, history)}]
@@ -236,7 +289,9 @@ class ScriptedCoordinator:
                 d = r["largest_feature_differences_sd"][0]
                 parts.append(f"{r['member_a']['name']} rate {r['member_a']['outcome_rate']} vs {r['member_b']['name']} {r['member_b']['outcome_rate']}; largest feature difference {d['feature']} ({d['a_minus_b_sd']} sd). {r['reading']}")
             elif t == "rank_drivers":
-                parts.append(f"Drivers at {r['member']}: " + ", ".join(f"{d['feature']} ({d['correlation_with_outcome']:+.2f})" for d in r["drivers"][:3]) + ".")
+                by = {d["feature"]: d["correlation_with_outcome"] for d in r["drivers"]}
+                parts.append(f"Drivers at {r['member']}: " + ", ".join(f"{d['feature']} ({d['correlation_with_outcome']:+.2f})" for d in r["drivers"][:3]) + "."
+                             + "".join(f" {f} at {r['member']}: {by[f]:+.3f}." for f in self.focus if f in by))
             elif t == "segment_driver":
                 top = r["differences"][:3]
                 parts.append(
@@ -255,10 +310,35 @@ class ScriptedCoordinator:
             elif t == "recommend_action":
                 parts.append(f"Recommend {r['recommended_action']} for {r['record_id']}" + (" (human approval)" if r["needs_human"] else "") + ".")
             elif t == "model_card_facts":
-                parts.append(f"Model: accuracy {r['neutral_test_accuracy']}, gate {r['gate_decision']}.")
+                pm = r.get("per_member_accuracy", {})
+                named = [m for m in members_in(task) if m in pm] or (list(pm) if any(w in task.lower() for w in MODEL_FACT_WORDS) else [])
+                parts.append(f"Model: accuracy {r['neutral_test_accuracy']}, gate {r['gate_decision']}"
+                             + "".join(f"; {m} accuracy {pm[m]}" for m in named) + ".")
             elif h["status"] == "approved":
                 parts.append(f"Done: {t} for {r.get('record_id')} (approved).")
+        parts += self._sign_flip_finding(history)
         return " ".join(parts) if parts else "No tool produced a result."
+
+    def _sign_flip_finding(self, history):
+        """When a question names a feature and its sign at one department is opposite to all the others, say so.
+        For a charter question, name what the charter must decide; the steering committee makes the call."""
+        drivers = {h["result"]["member"]: {d["feature"]: d["correlation_with_outcome"] for d in h["result"]["drivers"]}
+                   for h in history if h["tool"] == "rank_drivers" and h["status"] == "allowed"}
+        out = []
+        if len(drivers) < 3:
+            return out
+        for f in self.focus:
+            signs = {m: v[f] for m, v in drivers.items() if f in v}
+            pos = [m for m, c in signs.items() if c > 0]
+            neg = [m for m, c in signs.items() if c < 0]
+            odd = neg if len(neg) == 1 and len(pos) >= 2 else pos if len(pos) == 1 and len(neg) >= 2 else []
+            if odd:
+                m = odd[0]
+                out.append(f"Concept difference: {f} has the opposite sign at {m} ({signs[m]:+.3f}) from every other department.")
+                if self.governance_question:
+                    out.append(f"Therefore the charter keeps per-department floors and leaves fine-tuning or a separate model "
+                               f"for {m} to the steering committee, with {m} at the table.")
+        return out
 
 
 SYSTEM_PROMPT = """You are the coordinator of an analytics agent team for {title}. Answer business questions by calling the
