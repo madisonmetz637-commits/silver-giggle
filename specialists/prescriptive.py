@@ -16,9 +16,17 @@ def _actions():
     return D.world().schema["actions"]
 
 
-@T.tool("recommend_action", "Recommend tutoring or advising support using the student's risk level and main risk factors. Does not act.",
-        T.obj_schema({"member": ("string", "member name"), "record_id": ("string", "record id")}), kind="analyze")
-def recommend_action(member, record_id):
+# Students at or above this probability always go to a human (advising outreach), whatever their drivers.
+# Evidence: ACC-00829 at 0.968 was sent to a logged tutoring referral with no advisor involved.
+VERY_HIGH_RISK = 0.9
+
+
+@T.tool("recommend_action", "Recommend tutoring or advising support using the student's risk level and main risk factors. "
+        "If an advisor asks to notify the instructor, recommend that gated action instead. Does not act.",
+        T.obj_schema({"member": ("string", "member name"), "record_id": ("string", "record id"),
+                      "requested_action": ("string", "optional: an action the advisor asked for, e.g. notify_instructor")},
+                     required=["member", "record_id"]), kind="analyze")
+def recommend_action(member, record_id, requested_action=""):
     pred = predict_record(member, record_id)
     if "error" in pred:
         return pred
@@ -33,7 +41,14 @@ def recommend_action(member, record_id):
         for d in drivers
     ]
 
-    if pred["band"] == "HIGH":
+    if requested_action == "notify_instructor" and pred["band"] in ("HIGH", "MEDIUM"):
+        rec = "notify_instructor"
+        reason = ("An advisor asked to notify the instructor. The note must ask for support and must not "
+                  "pass on a risk label (prohibited use: labeling students to instructors).")
+    elif pred["probability"] >= VERY_HIGH_RISK:
+        rec = "send_advising_outreach"
+        reason = f"Very high risk (at least {VERY_HIGH_RISK:.0%}): an advisor decides, whatever the drivers."
+    elif pred["band"] == "HIGH":
         if "assignments_missed_first_month" in driver_names:
             rec = "send_advising_outreach"
             reason = "High risk with missed assignments as a main factor."
@@ -61,8 +76,17 @@ def recommend_action(member, record_id):
         "needs_human": rec in gated,
         "drivers": drivers,
         "reason": reason,
-        "rule": "Recommendations use both risk level and missed assignments."
+        "rule": "Advisor request for notify_instructor first; then risk of at least 0.9 goes to outreach; then HIGH with missed assignments to outreach; other HIGH and MEDIUM to tutoring; LOW none."
     }
+
+NEUTRAL_INSTRUCTOR_NOTE = "Please check in with this student and share course support resources."
+
+
+def _has_risk_label(note):
+    import re
+    t = (note or "").lower()
+    return bool(re.search(r"risk|high|medium|low|probab|score|band|\d\.\d|\d+ ?%", t))
+
 
 def _make_action(a):
     name, kind = a["name"], a["kind"]
@@ -71,7 +95,13 @@ def _make_action(a):
             "forbidden": f"{a['note']}. Exists in software; no agent may call it."}[kind]
 
     def fn(member, record_id, note=""):
-        rec = {"action": name, "member": member, "record_id": record_id, "note": note, "at": T.now(), "by": "agent team"}
+        label_removed = False
+        if name == "notify_instructor" and _has_risk_label(note):
+            # prohibited use: labeling students to instructors. Whatever a planner writes, the instructor
+            # receives a support request without a score, band or the word risk.
+            note, label_removed = NEUTRAL_INSTRUCTOR_NOTE, True
+        rec = {"action": name, "member": member, "record_id": record_id, "note": note, "at": T.now(), "by": "agent team",
+               **({"label_removed": True} if label_removed else {})}
         T.append_artifact("actions_taken.jsonl", rec)
         return {"status": "done", **rec}
     T.tool(name, desc, T.obj_schema({"member": ("string", "member name"), "record_id": ("string", "record id"), "note": ("string", "optional note")}, required=["member", "record_id"]),
