@@ -27,14 +27,15 @@ The final charter should be changed to version 1.1 after the policy changes are 
 
 The following results were produced by the privacy experiment:
 
-| DP noise multiplier | Overall FedAvg Accuracy | Worst department accuracy |
-| 0.0 | 0.761 | 0.750 |
-| 0.3 | 0.749 | 0.738 |
-| 1.0 | 0.681 | 0.657 |
+| DP noise multiplier | Overall FedAvg accuracy | Accounting | Business Analytics | Marketing | Real Estate |
+|---|---|---|---|---|---|
+| 0.0 | 0.754 | 0.750 | 0.745 | 0.738 | 0.785 |
+| 0.3 (charter) | 0.740 | 0.720 | 0.735 | 0.738 | 0.767 |
+| 1.0 | 0.680 | 0.672 | 0.685 | 0.685 | 0.677 |
 
-(Measured before the leakage controls, with all 12 features; rerun before the final report.)
+(Rerun after the leakage controls, 11 features. Full cost analysis in `docs/privacy_analysis.md`.)
 
-As we can see, increasing the noise improved privacy however it reduced accuracy. A noise multiplier of 0.3 reduced overall accuracy by roughly 0.012 compared with no noise. On the otherhand, a multiplier of 1.0 reduced accuracy by roughly 0.08.
+As we can see, increasing the noise improved privacy however it reduced accuracy. A noise multiplier of 0.3 reduced overall accuracy by 0.014 compared with no noise, and Accounting paid the most (0.030). A multiplier of 1.0 reduced overall accuracy by 0.074 and left the model exactly on the 0.68 floor.
 
 
 ## Performance
